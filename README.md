@@ -1,6 +1,6 @@
 # my-life-system-skills
 
-面向 Codex、WorkBuddy 与 DeepSeek Harness 的个人 skill 集合。仓库按用途分成四组，`sync.ps1` 把每个含 `SKILL.md` 的目录链接进宿主的用户级 skills 目录。完整的 skill 清单、新增规则与宿主差异见 [AGENTS.md](AGENTS.md)。
+面向 Codex、WorkBuddy 与 DeepSeek Harness 的个人 skill 集合。仓库按用途分成三组，`sync.ps1` 把每个含 `SKILL.md` 的目录链接进宿主的用户级 skills 目录。完整的 skill 清单、新增规则与宿主差异见 [AGENTS.md](AGENTS.md)。
 
 ## 模块
 
@@ -25,28 +25,13 @@
 
 ### `workflow/`
 
-执行与验收方法（本仓库自维护；上游工程流程在 `engineering/`）：
+执行与验收方法：
 
 - `observe-test-verify`：用「观察—修改—测试—验证」闭环定位缺陷、优化性能或验收真实行为，逐轮记录可复查证据。
 
-### `engineering/`
-
-`engineering/skills` 固定为 [mattpocock/skills](https://github.com/mattpocock/skills) 子模块，提供完整的设计、开发与工程协作流程。
-
-推荐的稳定能力包括：
-
-- 需求澄清与路由：`ask-matt`、`grill-with-docs`、`triage`。
-- 规格与拆解：`to-spec`、`to-tickets`、`wayfinder`。
-- 设计与建模：`domain-modeling`、`codebase-design`、`improve-codebase-architecture`、`prototype`。
-- 实现与质量：`implement`、`tdd`、`diagnosing-bugs`、`code-review`、`resolving-merge-conflicts`。
-- 研究与人工步骤：`research`、`wizard`。
-- 通用生产力：`grill-me`、`grilling`、`handoff`、`teach`、`to-questionnaire`、`wait-what`、`writing-for-agents`。
-
-同步脚本也会安装上游的 `misc/` 与 `in-progress/` skills。它们包含平台特定或实验性能力，使用前应查看各自 `SKILL.md` 的边界。
-
 ## 初始化仓库
 
-克隆后先拉取两个子模块（`engineering/skills` 与 `tools/jev-ultrafast`）：
+克隆后先拉取子模块 `tools/jev-ultrafast`：
 
 ```powershell
 git submodule update --init --recursive

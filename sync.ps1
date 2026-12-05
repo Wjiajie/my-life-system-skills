@@ -46,13 +46,12 @@ if ($skillsRootInfo.Name -ne "skills" -or [string]::IsNullOrWhiteSpace($skillsRo
 $collectionSpecs = @(
     @{ Name = "creation"; Path = (Join-Path $repoRoot "creation") },
     @{ Name = "decision"; Path = (Join-Path $repoRoot "decision") },
-    @{ Name = "workflow"; Path = (Join-Path $repoRoot "workflow") },
-    @{ Name = "engineering"; Path = (Join-Path $repoRoot "engineering\skills\skills") }
+    @{ Name = "workflow"; Path = (Join-Path $repoRoot "workflow") }
 )
 
 foreach ($collection in $collectionSpecs) {
     if (-not (Test-Path -LiteralPath $collection.Path -PathType Container)) {
-        throw "Skill collection is missing. Initialize submodules if needed: $($collection.Path)"
+        throw "Skill collection is missing: $($collection.Path)"
     }
 }
 

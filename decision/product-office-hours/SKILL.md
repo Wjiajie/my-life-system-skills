@@ -44,8 +44,6 @@ Recommended approach:
 Downstream handoff:
 ```
 
-When the next step is implementation, hand the accepted brief to the engineering flow: use `$to-spec` to capture the agreed product decisions, then `$to-tickets` when the work needs tracer-bullet slices and blocking edges. Use `$codebase-design` before implementation when module boundaries or test seams are still unresolved.
-
 ## Guardrails
 
 - Do not expand scope silently. Present expansions as options.
