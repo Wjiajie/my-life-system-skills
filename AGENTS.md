@@ -16,7 +16,7 @@
 
 克隆后先跑 `git submodule update --init --recursive`，拉取 `tools/jev-ultrafast`。它缺失只影响 `browser-agents` 里的 jev 路径，不影响 `sync.ps1` 的 skill 发现。
 
-## Skill 清单（10）
+## Skill 清单（11）
 
 `调用` 列读自 `SKILL.md` 的 `disable-model-invocation`：`模型` 表示模型可以自行触发，`用户` 表示只能由人显式调用。Codex 侧是例外，见下文「宿主 frontmatter 差异」。
 
@@ -39,11 +39,12 @@
 | `ooda-decision-advisor` | 基于 OODA 循环的高不确定性战略决策引擎 | 模型 |
 | `product-office-hours` | 实现前澄清用户、痛点、最小有用切片、风险与产品取舍 | 模型 |
 
-### workflow/（1）
+### workflow/（2）
 
 | skill | 用途 | 调用 |
 | --- | --- | --- |
 | `observe-test-verify` | 观察—修改—测试—验证闭环：缺陷定位、性能归因与真实运行验收，逐轮留可复查证据 | 模型 |
+| `book-finder` | 用微信读书官方接口找书拿 ISBN 与网页版阅读链接，按 Z-Library 优先、Anna's Archive 兜底给搜索链接，下载后打开配置好的发送到阅读器方式 | 模型 |
 
 ## 新增或修改 skill 的规则
 

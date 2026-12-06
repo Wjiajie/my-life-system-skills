@@ -1,0 +1,4 @@
+interface:
+  display_name: "找书与发送到阅读器"
+  short_description: "用微信读书找书拿 ISBN，给 Z-Library / Anna's Archive 搜索链接，下载后打开发送方式"
+  default_prompt: "使用 $book-finder 帮我找这本书：先搜微信读书书城并给出网页版阅读链接，再按 Z-Library 优先、Anna's Archive 兜底给出搜索链接；我下载好之后按已配置的方式发送到阅读器。"
