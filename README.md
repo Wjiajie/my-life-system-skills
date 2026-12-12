@@ -21,6 +21,7 @@
 目标、产品与高不确定性决策：
 
 - `ooda-decision-advisor`：按 Observe / Orient / Decide / Act 组织战略判断和最小行动闭环。
+- [`industry-research`](decision/industry-research/SKILL.md)：按认知、择业、创业、业务进入或投资研究组织行研，支持证据追溯、公式复算、增量更新和多格式交付。
 - `product-office-hours`：在实现前澄清用户、痛点、最小有用切片、风险与产品取舍。
 
 ### `workflow/`

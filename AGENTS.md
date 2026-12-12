@@ -16,7 +16,7 @@
 
 克隆后先跑 `git submodule update --init --recursive`，拉取 `tools/jev-ultrafast`。它缺失只影响 `browser-agents` 里的 jev 路径，不影响 `sync.ps1` 的 skill 发现。
 
-## Skill 清单（11）
+## Skill 清单（12）
 
 `调用` 列读自 `SKILL.md` 的 `disable-model-invocation`：`模型` 表示模型可以自行触发，`用户` 表示只能由人显式调用。Codex 侧是例外，见下文「宿主 frontmatter 差异」。
 
@@ -32,11 +32,12 @@
 | `omn-template-author` | 为 OMN 生成或升级可独立导入的 v3 模板包，含校验、打包与预览 | 模型 |
 | `browser-agents` | 真实浏览器任务：browser-harness 底座，多步表单或导航循环可切到仓库内 jev-ultrafast | 模型 |
 
-### decision/（2）
+### decision/（3）
 
 | skill | 用途 | 调用 |
 | --- | --- | --- |
 | `ooda-decision-advisor` | 基于 OODA 循环的高不确定性战略决策引擎 | 模型 |
+| `industry-research` | 按研究目的分析产业演化、客户运营、单位经济与风险，校验论断、数字和公式后交付报告 | 模型 |
 | `product-office-hours` | 实现前澄清用户、痛点、最小有用切片、风险与产品取舍 | 模型 |
 
 ### workflow/（2）
