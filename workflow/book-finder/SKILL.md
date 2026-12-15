@@ -33,6 +33,7 @@ description: 找书并给出阅读与下载入口。先用微信读书官方接�
     node scripts/book-finder.mjs config set format epub
     node scripts/book-finder.mjs config set send.method weread-upload
     node scripts/book-finder.mjs config set send.downloadDir C:\Users\me\Downloads
+    node scripts/book-finder.mjs config set send.hanvonUrl http://192.168.2.95:9310
 
 配置写好之后每次直接读，不要重复问；只有用户明确说要改才更新。
 
@@ -44,6 +45,7 @@ send.method 可选值：
 | kindle-webmail | 打开邮箱写邮件页（收件人填 Kindle 地址），并选中文件 |
 | calibre | 调 calibredb add 入库 |
 | folder | 把文件复制到指定同步目录并打开该目录 |
+| hanvon-wifi | 打开汉王电纸本等设备的 WiFi 传书页，并在文件夹里选中刚下载的文件 |
 | none | 只定位文件，不做任何发送动作 |
 
 ## 主流程
@@ -164,6 +166,10 @@ scope 怎么选：明确找书用 10（电子书），泛泛搜一下用 0，网
 脚本会在下载目录里按 ISBN、书名匹配最近 3 小时的新电子书（--since-minutes 可调）。文件名对不上 ISBN 或书名时它不会猜，而是列出候选：用户确认「就是最新那个」时加 --any，或者用 --file 直接给路径。真正动手前先加 --dry-run 看它要做什么。
 
 定位不到文件时不要瞎猜：把候选列给用户，让用户选。
+
+汉王电纸本这类设备用 hanvon-wifi：先在设备上打开「WiFi 传书」，把屏幕上的地址写进 send.hanvonUrl（形如 http://192.168.2.95:9310），再跑 send。脚本会先探测端口：服务没开就直接提示你去设备上打开，不会打开一个报错页面；端口通了才打开传书页，并在文件夹里选中文件。上传这一步由用户在页面上完成（Choose Files 或拖拽），脚本不代传，文件名保持下载时的原样。设备上的传书服务通常几分钟没操作就自动关，端口不通时重开一次再跑。
+
+本机实测（2026-12-06）：汉王 N6 Pro 的传书页在 http://192.168.2.95:9310，页面支持 EPUB / MOBI / AZW3 / PDF / TXT 等格式，单个文件 130 MB 也传得上去；端口不通时脚本提示「请先在阅读器上打开 WiFi 传书」。
 
 ## 数据区与凭据
 

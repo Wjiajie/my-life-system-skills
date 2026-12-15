@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import http from 'node:http';
+import net from 'node:net';
 
 const NL = String.fromCharCode(10);
 const SKILL_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -28,7 +29,7 @@ const ZLIB_DOMAINS = [
 const ANNA_DOMAINS = ['annas-archive.gl', 'annas-archive.pk', 'annas-archive.gd'];
 
 const BOOK_EXT = new Set(['.epub', '.mobi', '.azw3', '.pdf', '.txt', '.fb2', '.djvu', '.azw']);
-const SEND_METHODS = ['weread-upload', 'kindle-webmail', 'calibre', 'folder', 'none'];
+const SEND_METHODS = ['weread-upload', 'kindle-webmail', 'calibre', 'folder', 'hanvon-wifi', 'none'];
 const FORMATS = ['epub', 'mobi', 'azw3', 'pdf', 'txt'];
 const STATUSES = ['zlib-missing', 'downloaded', 'sent'];
 
@@ -439,6 +440,7 @@ function cmdConfig(positional, flags) {
     console.log('  send.targetDir      folder 方式的目标目录');
     console.log('  send.kindleAddress  kindle-webmail 方式的收件地址');
     console.log('  send.mailProvider   kindle-webmail 方式的邮箱（gmail / outlook / qq / 163）');
+    console.log('  send.hanvonUrl      hanvon-wifi 方式的传书页地址（例如 http://192.168.2.95:9310）');
     console.log('  zlibDomain / annaDomain  手动指定域名（可选）');
     console.log('数据区：' + DATA_DIR);
     return;
@@ -583,7 +585,36 @@ function mailComposeUrl(provider, address, subject) {
   return null;
 }
 
-function cmdSend(positional, flags) {
+function hanvonUrl(raw) {
+  if (!raw) return null;
+  let value = String(raw).trim();
+  if (!value) return null;
+  if (!/^https?:\/\//i.test(value)) value = 'http://' + value;
+  return value.replace(/\/+$/, '');
+}
+
+// 设备上的 WiFi 传书服务会自动关，端口不通时直接告诉用户去设备上打开，而不是打开一个报错页面。
+function probeTcp(url, timeoutMs) {
+  return new Promise((done) => {
+    let target;
+    try { target = new URL(url); } catch { return done({ ok: false, error: '地址无法解析' }); }
+    const port = target.port ? Number(target.port) : (target.protocol === 'https:' ? 443 : 80);
+    const socket = net.connect({ host: target.hostname, port });
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      done(Object.assign({ host: target.hostname, port }, result));
+    };
+    socket.setTimeout(timeoutMs || 1500);
+    socket.once('connect', () => finish({ ok: true }));
+    socket.once('timeout', () => finish({ ok: false, error: '连接超时' }));
+    socket.once('error', (err) => finish({ ok: false, error: err.code || err.message }));
+  });
+}
+
+async function cmdSend(positional, flags) {
   const config = loadConfig();
   const method = (config.send && config.send.method) || 'none';
   const dir = downloadDir(config);
@@ -633,6 +664,24 @@ function cmdSend(positional, flags) {
     const dest = join(resolve(targetDir), basename(file));
     actions.push({ kind: 'copy', from: file, to: dest, note: '复制到阅读器同步目录' });
     actions.push({ kind: 'open', target: resolve(targetDir), note: '打开目标目录' });
+  } else if (method === 'hanvon-wifi') {
+    const url = hanvonUrl(config.send && config.send.hanvonUrl);
+    if (!url) throw new UsageError('hanvon-wifi 需要先设置 send.hanvonUrl，例如 http://192.168.2.95:9310');
+    const reach = flags['dry-run'] ? { ok: null, skipped: true } : await probeTcp(url);
+    if (reach.ok === false) {
+      out({
+        ok: false, method, file, downloadDir: dir, hanvonUrl: url,
+        reason: '设备传书服务没开：' + url + ' 连不上（' + reach.error + '）',
+      }, flags, () => {
+        console.log('连不上 ' + url + '（' + reach.error + '）。');
+        console.log('请先在阅读器上打开「WiFi 传书」，确认屏幕上的地址和端口，再重跑 send。');
+        console.log('文件已定位：' + file);
+      });
+      process.exitCode = 1;
+      return;
+    }
+    actions.push({ kind: 'open', target: url, note: '在传书页点 Choose Files，或把文件拖进去' });
+    actions.push({ kind: 'reveal', target: file, note: '在文件夹里选中该文件' });
   } else {
     actions.push({ kind: 'none', target: file, note: '未配置发送方式（send.method = none），只定位文件' });
   }
@@ -700,6 +749,10 @@ function cmdDoctor(flags) {
   add('配置文件', existsSync(CONFIG_FILE), existsSync(CONFIG_FILE) ? CONFIG_FILE : '尚未创建，跑 config init 看要问什么');
   add('发送方式', SEND_METHODS.includes((config.send && config.send.method) || 'none'), (config.send && config.send.method) || 'none');
   add('下载目录', existsSync(dir), dir);
+  if (config.send && config.send.method === 'hanvon-wifi') {
+    add('传书页地址', Boolean(config.send.hanvonUrl),
+      config.send.hanvonUrl || '未设置：config set send.hanvonUrl http://<设备IP>:9310');
+  }
   out({ ok: checks.every((c) => c.ok), checks, config }, flags, (d) => {
     d.checks.forEach((c) => console.log((c.ok ? 'OK  ' : 'WARN') + ' ' + c.name + ': ' + c.detail));
   });
