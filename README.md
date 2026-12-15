@@ -12,7 +12,7 @@
 - `hot-info-crawler`：按主题聚合热点信息，增量写入 Markdown，并可衔接 Obsidian / 博客。
 - `humanizer`：中英文文本去 AI 味、润色与风格改写。
 - `knowledge-curator`：为 Claudesidian / Obsidian PARA vault 编译、检索与维护知识 Wiki。
-- `omn-plugin-author`：为 OMN 创建或升级 v4 插件包（前置指引、后置处理、提示词、结果视图、Action）。
+- `omn-plugin-author`：按宿主协议开发和排查 OMN 故事插件、提示词与声明式组件，支持仓库 v3 和独立 v4。
 - `omn-template-author`：为 OMN 创建或升级 v3 模板包（初始化数据、创作提示词、HTML/CSS/JS 风格）。
 - `browser-agents`：用真实浏览器做自动化与抓取，底座是 browser-harness，多步表单/导航可选仓库内固化的 jev-ultrafast。
 

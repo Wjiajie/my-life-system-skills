@@ -28,7 +28,7 @@
 | `hot-info-crawler` | 按自定义主题抓取最新热点信息，按来源质量筛选并增量写入 Markdown 信息库 | 模型 |
 | `humanizer` | 中英文去 AI 味、润色、降重与风格改写 | 模型 |
 | `knowledge-curator` | Claudesidian / Obsidian PARA vault 的知识 Wiki 编译、检索与维护 | 模型 |
-| `omn-plugin-author` | 为 OMN 生成或升级可自由装载的 v4 插件包，含校验、打包与预览 | 模型 |
+| `omn-plugin-author` | 按宿主协议开发和排查 OMN 故事插件，含提示词、声明式组件、校验与打包 | 模型 |
 | `omn-template-author` | 为 OMN 生成或升级可独立导入的 v3 模板包，含校验、打包与预览 | 模型 |
 | `browser-agents` | 真实浏览器任务：browser-harness 底座，多步表单或导航循环可切到仓库内 jev-ultrafast | 模型 |
 
