@@ -1,6 +1,7 @@
 """Run from the skill directory with python -B -m unittest discover -s evals."""
 
 import json
+import importlib.util
 import re
 import sys
 import tempfile
@@ -142,3 +143,68 @@ class StudyTests(unittest.TestCase):
         self.brief.update(formats=["mp4"], video_claims=["not-in-report"])
         with self.assertRaisesRegex(ValueError, "video_claims"):
             self.check()
+
+    def use_report(self):
+        self.brief.update(depth="深度", style="研究报告")
+        self.brief.pop("formats")
+        self.report = self.report.replace("按服务客户", "## 单位测算\n\n按服务客户")
+
+    def test_deep_report_defaults_and_text_only(self):
+        self.use_report()
+        with self.assertRaisesRegex(ValueError, "visuals_omitted_reason"):
+            self.check()
+        self.brief["visuals_omitted_reason"] = "用户只要文字"
+        brief, *_ = self.check()
+        self.assertEqual(brief["formats"], ["markdown", "html", "pdf"])
+        self.report = self.report.replace("## 单位测算", "")
+        with self.assertRaisesRegex(ValueError, "二级章节"):
+            self.check()
+        self.brief["layout"] = "compact"
+        self.check()
+
+    def test_flow_node_binding(self):
+        self.use_report()
+        self.report += "\n\n![核算过程](charts/process.png)"
+        chart = dict(file="process.png", type="flow", title="核算过程",
+                     nodes=[dict(label="试点收入", claim_id="c1"),
+                            dict(label="户均", detail="按服务客户计算", claim_id="c2")])
+        self.write("charts.json", json.dumps({"charts": [chart]}))
+        self.check()
+        for key, value in [("claim_id", "unknown"), ("detail", "已经续签")]:
+            with self.subTest(key=key):
+                changed = dict(chart, nodes=[chart["nodes"][0], dict(chart["nodes"][1], **{key: value})])
+                self.write("charts.json", json.dumps({"charts": [changed]}))
+                with self.assertRaisesRegex(ValueError, "节点"):
+                    self.check()
+
+    def test_chart_label_drift(self):
+        self.report += "\n\n![试点收入](charts/sales.png)"
+        self.write("charts.json", self.charts.replace("甲区", "甲区99%"))
+        with self.assertRaisesRegex(ValueError, "标签数值"):
+            self.check()
+
+    @unittest.skipUnless(importlib.util.find_spec("matplotlib"), "绘图需要 matplotlib")
+    def test_report_embeds_both_visuals(self):
+        self.use_report()
+        self.brief.update(formats=["html"])
+        charts = json.loads(self.charts)
+        charts["charts"].append(dict(type="flow", title="核算过程", file="flow.png",
+                                     nodes=[dict(label="试点收入", claim_id="c1"),
+                                            dict(label="户均", claim_id="c2")]))
+        self.write("charts.json", json.dumps(charts))
+        self.report += "\n\n![试点收入](charts/sales.png)\n\n![核算过程](charts/flow.png)"
+        publish(self.folder, *self.check())
+        page = (self.folder / "out/index.html").read_text(encoding="utf-8")
+        self.assertEqual(page.count("data:image/png;base64,"), 2)
+        self.assertIn('alt="试点收入 → 户均"', page)
+        self.assertIn("甲区 120万元", page)
+
+    def test_report_navigation(self):
+        self.use_report()
+        self.brief.update(formats=["html"], visuals_omitted_reason="纯文字")
+        publish(self.folder, *self.check())
+        page = (self.folder / "out/index.html").read_text(encoding="utf-8")
+        self.assertIn('href="#ch3"', page)
+        self.assertIn('id="note-c2"', page)
+        for fragment in re.findall('href="#([^"]+)"', page):
+            self.assertIn(f'id="{fragment}"', page)

@@ -5,88 +5,11 @@ from __future__ import annotations
 import base64
 import html
 import re
+from pathlib import Path
 
 from validate_citations import KINDS, MARK
 
-
-CSS = """
-:root {
-  --paper: #f4f0e6;
-  --ink: #1c1915;
-  --muted: #5e574e;
-  --rule: #d9d0c1;
-  --card: #fffdf8;
-  --accent: #8c2f2f;
-  --fact: #1e4d3a;
-  --inference: #6a4b12;
-  --judgment: #6d2a3c;
-}
-* { box-sizing: border-box; }
-html { background: var(--paper); color: var(--ink); }
-body {
-  margin: 0 auto;
-  max-width: 760px;
-  padding: 48px 24px 96px;
-  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif;
-  font-size: 17px;
-  line-height: 1.7;
-}
-.mast {
-  display: flex;
-  justify-content: space-between;
-  gap: 16px;
-  border-top: 3px solid var(--ink);
-  padding-top: 10px;
-  color: var(--muted);
-  font-size: 12px;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-h1, h2, h3 {
-  font-family: "Iowan Old Style", "Palatino Linotype", "Songti SC", "Noto Serif SC", "Source Han Serif SC", PMingLiU, serif;
-  font-weight: 600;
-  line-height: 1.25;
-}
-h1 { font-size: 40px; margin: 18px 0 8px; }
-h2 { font-size: 26px; margin: 40px 0 12px; }
-h3 { font-size: 20px; margin: 28px 0 8px; }
-p { margin: 0 0 12px; }
-ul, ol { margin: 0 0 12px; padding-left: 1.2em; }
-li { margin: 4px 0; }
-table { width: 100%; border-collapse: collapse; margin: 12px 0 20px; font-size: 15px; }
-th, td { border-bottom: 1px solid var(--rule); text-align: left; vertical-align: top; padding: 8px 6px; }
-a { color: var(--accent); text-decoration-thickness: 1px; }
-.cite {
-  font-size: 11px;
-  margin-left: 2px;
-  text-decoration: none;
-  color: var(--accent);
-}
-.sources { margin-top: 48px; }
-body { overflow-wrap: anywhere; }
-figure, tr { break-inside: avoid; }
-h1, h2, h3 { break-after: avoid; }
-.source {
-  background: var(--card);
-  border: 1px solid var(--rule);
-  padding: 12px 14px;
-  margin: 10px 0;
-}
-.source h3 { margin: 0 0 4px; font-size: 16px; }
-.meta { color: var(--muted); font-size: 13px; }
-.excerpt { margin: 8px 0 0; }
-.kind-fact { color: var(--fact); }
-.kind-inference { color: var(--inference); }
-.kind-judgment { color: var(--judgment); }
-figure { margin: 16px 0 22px; }
-figure img { width: 100%; height: auto; background: #fffdf8; }
-figcaption { color: var(--muted); font-size: 13px; margin-top: 6px; }
-@media print {
-  body { max-width: none; padding: 0; }
-  a { color: inherit; }
-  .source { break-inside: avoid; }
-}
-"""
+CSS = Path(__file__).with_name("report.css").read_text(encoding="utf-8")
 
 
 def esc(text: str) -> str:
@@ -102,7 +25,10 @@ def inline(text: str, claims: dict) -> str:
         cid = match.group(1)
         claim = claims[cid]
         kind = claim["kind"]
-        pieces.append(f'<small class="cite kind-{kind}">{KINDS[kind]} {cid}</small>')
+        tag = f'{KINDS[kind]} {cid}'
+        if kind != "fact" and ("calculation" in claim or "challenge" in claim):
+            tag = f'<a href="#note-{cid}">{tag}</a>'
+        pieces.append(f'<small class="cite kind-{kind}">{tag}</small>')
         for sid in claim["source_ids"]:
             pieces.append(f'<a class="cite" href="#src-{sid}">[{sid}]</a>')
         cursor = match.end()
@@ -112,7 +38,7 @@ def inline(text: str, claims: dict) -> str:
     return rendered
 
 
-def markdown_to_html(report, claims, directory):
+def markdown_to_html(report, claims, directory, charts):
     lines = [line.strip() for line in report.splitlines()]
     out: list[str] = []
     i = 0
@@ -124,10 +50,10 @@ def markdown_to_html(report, claims, directory):
                 rows.append([cell.strip() for cell in lines[i].strip().strip("|").split("|")])
                 i += 1
             head, body = rows[0], rows[2:]
-            out.append("<table><thead><tr>" + "".join(f"<th>{inline(cell, claims)}</th>" for cell in head) + "</tr></thead><tbody>")
+            out.append('<div class="matrix"><table><thead><tr>' + "".join(f"<th>{inline(cell, claims)}</th>" for cell in head) + "</tr></thead><tbody>")
             for row in body:
                 out.append("<tr>" + "".join(f"<td>{inline(cell, claims)}</td>" for cell in row) + "</tr>")
-            out.append("</tbody></table>")
+            out.append("</tbody></table></div>")
             continue
         if line.startswith("### "):
             out.append(f"<h3>{inline(line[4:], claims)}</h3>")
@@ -140,8 +66,23 @@ def markdown_to_html(report, claims, directory):
             if image:
                 alt, src = image.group(1), image.group(2)
                 data = base64.b64encode((directory / src).read_bytes()).decode("ascii")
+                chart = charts[src]
+                items = chart["nodes"] if chart.get("type") == "flow" else chart["points"]
+                ids = dict.fromkeys(item["claim_id"] for item in items)
+                if all("calculation" in claims[cid] for cid in ids):
+                    links = "".join(f'<a class="cite" href="#note-{cid}">[算式 {i}]</a>'
+                                    for i, cid in enumerate(ids, 1))
+                else:
+                    refs = dict.fromkeys(sid for cid in ids for sid in claims[cid]["source_ids"])
+                    links = "".join(f'<a class="cite" href="#src-{sid}">[{sid}]</a>' for sid in refs)
+                if chart.get("type") == "flow":
+                    description = " → ".join(
+                        " ".join(filter(None, (item["label"], item.get("detail")))) for item in items)
+                else:
+                    description = "，".join(f'{item["x"]} {item["value"]}' for item in items)
                 out.append(
-                    f'<figure><img src="data:image/png;base64,{data}" alt="{esc(alt)}"><figcaption>{esc(alt)}</figcaption></figure>'
+                    f'<figure><figcaption>{esc(alt)} {links}</figcaption>'
+                    f'<img src="data:image/png;base64,{data}" alt="{esc(description)}"></figure>'
                 )
             else:
                 out.append(f"<p>{inline(line, claims)}</p>")
@@ -172,37 +113,67 @@ def source_meta(source):
 
 
 def sources_html(sources: list[dict]) -> str:
-    blocks = ['<section class="sources"><h2>资料来源</h2>']
+    blocks = ['<section class="sources" id="sources"><h2>资料来源</h2>']
     for source in sources:
         sid = esc(str(source.get("id", "")))
         title = esc(str(source.get("title", "")))
         excerpt = esc(str(source.get("excerpt", "")))
         url = str(source.get("url", "")).strip()
-        link = f'<div><a href="{esc(url)}">{esc(url)}</a></div>' if url else ""
+        if url:
+            title = f'<a href="{esc(url)}">{title} ↗</a>'
         obtained = esc(str(source.get("obtained", "")))
         obtained_html = f"<div class=\"meta\">取得方式：{obtained}</div>" if obtained else ""
         blocks.append(
             f'<article class="source" id="src-{sid}"><h3>{sid} {title}</h3>'
             f'<div class="meta">{esc(source_meta(source))}</div>'
-            f"{link}{obtained_html}<p class=\"excerpt\">{excerpt}</p></article>"
+            f"{obtained_html}<p class=\"excerpt\">{excerpt}</p></article>"
         )
     blocks.append("</section>")
     return "\n".join(blocks)
 
 
-def render(out, brief, sources, claims, report, notes):
-    body = markdown_to_html(report, claims, out)
-    evidence = "<h2>核对记录</h2>" if notes else ""
-    evidence += "".join(f"<p>{esc(line)}</p>" for line in notes)
+def chapters(body, notes, companions):
+    parts = re.split(r"<h2>(.*?)</h2>", body)
+    contents, sections = [], []
+    for n, (title, content) in enumerate(zip(parts[1::2], parts[2::2]), 1):
+        contents.append(f'<a href="#ch{n}"><b>{n:02}</b>{title}</a>')
+        sections.append(f'<section id="ch{n}"><h2><b>{n:02}</b>{title}</h2>{content}</section>')
+    if notes:
+        contents.append('<a href="#notes"><b>A</b>计算与反证</a>')
+    contents.append('<a href="#sources"><b>B</b>资料来源</a>')
+    links = []
+    for file, title in companions.items():
+        links.append(f'<a href="{esc(file)}">{esc(title)} ↗</a>')
+    tools = '<aside>' + ''.join(links) + '</aside>' if links else ''
+    nav = '<nav aria-label="目录"><h3>阅读导航</h3><div>' + ''.join(contents) + '</div></nav>'
+    return parts[0] + sections[0] + nav + tools + ''.join(sections[1:])
+
+
+def render(out, brief, sources, claims, report, notes, charts):
+    body = markdown_to_html(report, claims, out, {"charts/" + c["file"]: c for c in charts})
+    layout = brief.get("layout", "compact")
+    if layout == "report":
+        body = chapters(body, notes, brief.get("companions", {}))
+    evidence = ""
+    if notes:
+        grouped = {}
+        for line in notes:
+            cid, _, detail = line.partition("　")
+            grouped.setdefault(cid, []).append(esc(detail))
+        evidence = '<section id="notes"><h2>计算与反证</h2>'
+        for cid, items in grouped.items():
+            evidence += f'<p id="note-{esc(cid)}"><b>{esc(cid)}</b>{"<br>".join(items)}</p>'
+        evidence += "</section>"
     page = f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(brief['question'])}</title><style>{CSS}</style></head>
-<body><div class="mast"><span>行业研究 · {esc(brief['decision'])}</span>
-<span>{esc(brief['geography'])} · {esc(brief['as_of'])}</span></div>
+<body class="{layout}"><div class="mast" id="top"><span>行业研究　/　{esc(brief['decision'])}</span>
+<span>{esc(brief['geography'])} · 截至 {esc(brief['as_of'])}</span></div>
 {body}
 {evidence}
 {sources_html(sources)}
+<a class="top" href="#top">↑ 顶部</a>
 </body></html>"""
     path = out / "index.html"
     path.write_text(page, encoding="utf-8")

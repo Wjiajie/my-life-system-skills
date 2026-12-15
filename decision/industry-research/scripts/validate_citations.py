@@ -148,9 +148,25 @@ def check_charts(folder, images, claims, cited):
     require(isinstance(charts, list), "缺少 charts 数组")
     remaining = images.copy()
     for chart in charts:
-        nonempty(chart, "file", "title", "unit")
+        nonempty(chart, "file", "title")
         name = chart["file"]
         require(remaining.pop(name, None) == chart["title"], f"{name} 重复或正文图名不匹配")
+        kind = chart.get("type", "bar")
+        require(kind in ("bar", "flow"), f"{name} 未知图表类型")
+        if kind == "flow":
+            nodes = chart.get("nodes")
+            require(isinstance(nodes, list) and 2 <= len(nodes) <= 5, f"{name} 需要二至五个节点")
+            for node in nodes:
+                nonempty(node, "label", "claim_id")
+                cid = node["claim_id"]
+                require(cid in cited, f"{name} 节点未引用正文论断")
+                for key in ("label", "detail"):
+                    if key in node:
+                        nonempty(node, key)
+                        require(node[key] in claims[cid]["text"] and "\n" not in node[key],
+                                f"{name} 节点文字与 {cid} 不一致")
+            continue
+        nonempty(chart, "unit")
         points = chart.get("points")
         require(isinstance(points, list) and points, f"{name} 缺少数据点")
         labels = set()
@@ -160,6 +176,8 @@ def check_charts(folder, images, claims, cited):
             require(cid in cited and point["x"] not in labels, f"{name} 未引用的论断或重复标签")
             labels.add(point["x"])
             claim = claims[cid]
+            require(quantities(point["x"]) <= quantities(claim["text"]),
+                    f"{name} 标签数值与 {cid} 不一致")
             pair = quantity(point["value"])
             require(pair[1] == chart["unit"], f"{name} 单位不一致")
             valid = (claim["kind"] == "fact" and pair in quantities(claim["text"])) or (
@@ -167,6 +185,23 @@ def check_charts(folder, images, claims, cited):
             require(valid, f"{name} 与 {cid} 数据不一致")
     require(not remaining, f"未定义图表 {list(remaining)}")
     return charts
+
+
+def check_layout(brief, report, images):
+    # Preserve earlier briefs that explicitly requested a memo.
+    deep = brief["depth"] in ("深度", "深度研究", "deep")
+    memo = brief.get("style") in ("备忘录", "决策备忘录")
+    layout = brief.setdefault("layout", "report" if deep and not memo else "compact")
+    require(layout in ("compact", "report"), "layout 应为 compact 或 report")
+    if layout != "report":
+        return
+    brief.setdefault("formats", ["markdown", "html", "pdf"])
+    sections = re.split(r"(?m)^## +\S.*$", report)
+    require(report.lstrip().startswith("# ") and len(re.findall(r"(?m)^# +\S.*$", report)) == 1
+            and len(sections) >= 4 and all(MARK.search(part) for part in sections[1:]),
+            "完整报告需有一个总标题和至少三个含论证的二级章节")
+    if not images:
+        nonempty(brief, "visuals_omitted_reason")
 
 
 def validate(folder):
@@ -182,6 +217,11 @@ def validate(folder):
     check_ledgers(sources, claims, date.fromisoformat(brief["as_of"]))
     report = read(folder, "report.md")
     cited, images = check_report(report, claims)
+    check_layout(brief, report, images)
+    for file, title in brief.get("companions", {}).items():
+        require(re.fullmatch(r"[A-Za-z0-9_-]+\.html", file) and file.lower() != "index.html"
+                and isinstance(title, str) and title.strip() and (folder / "out" / file).is_file(),
+                f"需提供有效配套网页 out/{file} 及名称")
     for cid in cited:
         require(set(claims[cid].get("basis_ids", [])) <= cited, f"{cid} 前序计算未列入正文")
     charts = check_charts(folder, images, claims, cited)

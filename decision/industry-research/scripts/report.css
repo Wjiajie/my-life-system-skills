@@ -1,0 +1,78 @@
+*{box-sizing:border-box}
+:root{--ink:#103446;--accent:#08776f;--gray:#496471;--line:#ccdcdd;--wash:#eaf5f2}
+html{background:#edf2f1;scroll-padding-top:20px}
+body{max-width:960px;margin:26px auto;padding:48px 66px;background:white;color:var(--ink);
+ font:17px/1.85 "Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere;counter-reset:fig}
+a{color:var(--accent);text-underline-offset:3px}
+a:hover{text-decoration:underline;color:#af4929}
+.mast,aside{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.mast{border-top:5px solid var(--ink);padding-top:12px;font-weight:600;letter-spacing:.06em;font-size:13px;color:var(--gray)}
+.mast span:first-child,h3,b{color:var(--accent)}
+h1,h2,h3{line-height:1.4;break-after:avoid;text-wrap:balance}
+h1{font-size:39px;margin:22px 0 26px;letter-spacing:-.03em}
+h2{font-size:27px;margin:46px 0 19px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+h2 b,nav b{font:600 1em "Segoe UI",sans-serif;display:inline-block;min-width:2em}
+h3{font-size:19px;margin:24px 0 9px}
+p{margin:0 0 12px;orphans:2;widows:2}
+#ch1 h2{margin-top:0}
+.report section[id^="ch"]>h2+p:first-of-type{border-left:4px solid var(--accent);padding:13px 17px;background:var(--wash);font-weight:600}
+#ch1 h2+p{font-size:1.12em}
+nav div{display:grid;grid-template-columns:1fr 1fr;column-gap:24px}
+nav a,aside a,.cite,.cite a,.top{text-decoration:none}
+nav a{border-top:1px solid var(--line);color:var(--ink);padding:6px 0;font-size:15px}
+aside{justify-content:flex-start;margin-top:16px}
+aside a,.top{background:var(--ink);color:white;padding:6px 14px;border-radius:4px;font-size:14px}
+.top{position:fixed;bottom:16px;right:12px}
+aside a:hover,.top:hover{color:white}
+.matrix{overflow-x:auto;margin:14px 0 20px}
+table{width:100%;border-collapse:collapse;font-size:15px;line-height:1.62}
+td,th{border-bottom:1px solid var(--line);text-align:left;vertical-align:top;padding:11px}
+th{background:var(--ink);color:white}
+td:first-child{width:19%;font-weight:600;color:var(--accent)}
+tr:nth-child(even){background:#f3f7f7}
+.cite{display:inline-block;font-size:11px;margin-left:4px;color:var(--gray);font-weight:400;line-height:1.3}
+.kind-inference a{color:#865018}
+.kind-judgment a{color:#7c4563}
+figure{margin:20px 0;border:1px solid var(--line);padding:14px;counter-increment:fig}
+figure img{display:block;width:100%}
+figcaption{font-size:15px;font-weight:600;margin-bottom:10px}
+figcaption:before{content:"图 " counter(fig,decimal-leading-zero);color:var(--accent);margin-right:14px}
+figure,tr,.source,#notes p{break-inside:avoid}
+.source,#notes p{padding:12px 0;margin:0;border-bottom:1px solid var(--line);font-size:14px;line-height:1.6}
+.source h3{margin:0 0 4px;font-size:16px}
+.source a{text-decoration:none}
+.meta{color:var(--gray);font-size:.9em}
+.excerpt{margin:4px 0 0}
+#notes b{margin-right:12px}
+:target:is(.source,#notes p){background:var(--wash)}
+@media screen and (max-width:700px){
+ body{padding:22px 17px;margin:0;font-size:16px}
+ h1{font-size:29px}h2{font-size:22px}h3{font-size:17px}
+ nav div{grid-template-columns:1fr}
+ td,th{padding:6px}table{min-width:490px;font-size:14px}
+ figure{overflow-x:auto;padding:9px}figure img{min-width:565px}
+ .mast{font-size:12px;gap:3px}
+}
+@media print{
+ html,body{background:white}
+ body{max-width:none;font-size:14px;line-height:1.65;margin:0;padding:0;print-color-adjust:exact}
+ .mast{font-size:12px}
+ h1{font-size:34px;margin:23px 0}
+ h2{font-size:24px;margin:20px 0 14px}
+ h3{font-size:17px;margin:17px 0 6px}
+ p{margin-bottom:9px}
+ .report section:not(#ch1){break-before:page}
+ .report section h2{margin-top:0}
+ nav a{font-size:13px}
+ .matrix{overflow:visible;margin:10px 0 14px}
+ table{font-size:13px}td,th{padding:7px 8px}
+ .cite{font-size:9px}
+ figure{padding:10px;margin:13px 0}
+ figure img{max-height:420px;object-fit:contain}
+ figcaption{font-size:13px;margin-bottom:5px}
+ aside,.top{display:none}
+ .source,#notes p{font-size:12px;padding:7px 0;line-height:1.5}
+ #notes p{padding:5px 0;line-height:1.4}
+ .source h3{font-size:13px;margin-bottom:2px}
+ .excerpt{margin:2px 0 0}
+}

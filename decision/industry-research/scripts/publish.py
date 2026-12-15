@@ -6,9 +6,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from numbers_check import quantity
+from charts import draw_charts
 from render_html import render, source_meta
-from validate_citations import KINDS, MARK, cli, require
+from validate_citations import IMAGE, KINDS, MARK, cli, require
 
 
 def notes_for(claims):
@@ -33,6 +33,7 @@ def markdown(brief, sources, claims, report, notes):
         refs = " ".join(f"[{sid}](#src-{sid})" for sid in c["source_ids"])
         return f" 〔{KINDS[c['kind']]} {cid} · {refs}〕"
 
+    report = IMAGE.sub(lambda match: f"**{match[1]}**\n\n{match[0]}", report)
     sections = [f"{brief['decision']} · {brief['geography']} · 截至 {brief['as_of']}",
                 MARK.sub(link, report).strip()]
     if notes:
@@ -45,32 +46,6 @@ def markdown(brief, sources, claims, report, notes):
                         f"**{s['id']} · {s['title']}**　{source_meta(s)}\n\n{location}\n\n> "
                         + html.escape(s["excerpt"]).replace("\n", "\n> "))
     return "\n\n".join(sections) + "\n"
-
-
-def draw_charts(out, charts):
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "DejaVu Sans"]
-    plt.rcParams["axes.unicode_minus"] = False
-    target = out / "charts"
-    target.mkdir(exist_ok=True)
-    for chart in charts:
-        points = chart["points"]
-        fig, ax = plt.subplots(figsize=(9, max(3, 1.6 + 0.52 * len(points))), dpi=140)
-        labels = [f"{p['x']} [{p['claim_id']}]" for p in points]
-        values = [float(quantity(p["value"])[0]) for p in points]
-        bars = ax.barh(labels, values, color="#20685d", height=0.56)
-        ax.invert_yaxis()
-        ax.margins(x=0.2)
-        ax.bar_label(bars, labels=[p["value"] for p in points], padding=5)
-        ax.set_title(chart["title"], pad=16)
-        ax.set_xlabel(chart["unit"])
-        ax.spines[["top", "right"]].set_visible(False)
-        fig.tight_layout()
-        fig.savefig(target / chart["file"], bbox_inches="tight")
-        plt.close(fig)
 
 
 def video(page, out, selected, claims):
@@ -119,7 +94,13 @@ def media(out, path, brief, claims):
             page = browser.new_page()
             if "pdf" in brief["formats"]:
                 page.goto(path.as_uri(), wait_until="load")
+                footer = ('<div style="width:100%;margin:0 14mm;border-top:1px solid #cbdad9;'
+                          'font:10px Microsoft YaHei,sans-serif;padding-top:5px;color:#456169">'
+                          f'行业研究　/　{html.escape(brief["as_of"])}'
+                          '<span style="float:right"><span class="pageNumber"></span>　/　'
+                          '<span class="totalPages"></span></span></div>')
                 page.pdf(path=str(out / "report.pdf"), format="A4", print_background=True,
+                         display_header_footer=True, header_template="<span></span>", footer_template=footer,
                          margin=dict(top="16mm", bottom="16mm", left="14mm", right="14mm"))
                 print(out / "report.pdf")
             if "mp4" in brief["formats"]:
@@ -142,7 +123,7 @@ def publish(folder, brief, sources, claims, report, charts):
     formats = set(brief.get("formats", []))
     path = None
     if {"html", "pdf"} & formats:
-        path = render(out, brief, entries, claims, report, notes)
+        path = render(out, brief, entries, claims, report, notes, charts)
         print(path)
     if {"pdf", "mp4"} & formats:
         media(out, path, brief, claims)

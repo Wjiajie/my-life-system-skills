@@ -61,6 +61,8 @@
 {"charts":[{"file":"sales.png","title":"试点收入","unit":"万元","points":[{"x":"甲区","value":"120万元","claim_id":"c1"}]}]}
 ```
 
+深度研究默认按[图文报告](deep-report.md)组织。上述为条形图，标签中的数字须能从对应论断核对。流程图用 `type: flow` 和 `nodes`，见报告规范。共用同一 charts 数组。深度报告未指定 formats 时发布 Markdown、HTML 与 PDF，普通研究默认只发布 Markdown。
+
 ## 校验和导出
 
 Python 3.10+，校验与纯 Markdown 无第三方依赖。格式可选 markdown、html、pdf、mp4。在运行前按需检查依赖，图表用 matplotlib，PDF 与视频用 playwright 和 Chromium（也可用本机 Edge / Chrome），MP4 另需 PATH 中的 ffmpeg。缺依赖时报告具体缺项，保留已完成的格式。
