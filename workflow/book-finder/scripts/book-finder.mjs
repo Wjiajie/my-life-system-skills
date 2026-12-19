@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// book-finder — 找书、生成 Z-Library / Anna's Archive 搜索链接、打开发送到阅读器的方式。
+// book-finder — 找书、生成检索与下载入口（微信读书 / Z-Library / 公版与开放获取源）、打开发送到阅读器的方式。
 // 零依赖，只用 Node 内置模块，任何 agent 工具都能通过命令行调用。
 import {
-  existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, copyFileSync,
+  existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, statSync, copyFileSync, realpathSync,
 } from 'node:fs';
 import { join, resolve, dirname, basename, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +27,73 @@ const ZLIB_DOMAINS = [
   'https://fuckfbi.ru',
 ];
 const ANNA_DOMAINS = ['annas-archive.gl', 'annas-archive.pk', 'annas-archive.gd'];
+const ANNA_STATUS = {
+  shutdown: true,
+  shutdownDate: '2026-12-16',
+  note: '官方于 2026-12-16 宣布关停；核验所谓重启声明见 references/annas-archive-verification.md',
+};
+const ANNA_SHUTDOWN_MARKERS = [
+  "the end of anna's archive",
+  'locked out of our servers',
+  'anyone claiming to be anna',
+];
+const KINDS = ['book', 'academic', 'paper', 'all'];
+const OPEN_SOURCES = [
+  {
+    id: 'archive', name: 'Internet Archive', category: 'book', lang: 'any', supportsIsbn: true,
+    note: '已过滤为开放文本（排除受限借阅/DRM 加密书，免登录下 PDF/EPUB；部分仅扫描 PDF）',
+    url: (q) => {
+      const clean = String(q).replace(/[()"]/g, ' ').replace(/\s+/g, ' ').trim();
+      return 'https://archive.org/search?query='
+        + encodeURIComponent('(' + (clean || q) + ') AND mediatype:texts AND NOT access-restricted-item:true');
+    },
+  },
+  {
+    id: 'gutenberg', name: 'Project Gutenberg', category: 'book', lang: 'en', supportsIsbn: false,
+    note: '英文公版书（EPUB / Kindle）',
+    url: (q) => 'https://www.gutenberg.org/ebooks/search/?query=' + encodeURIComponent(q),
+  },
+  {
+    id: 'standardebooks', name: 'Standard Ebooks', category: 'book', lang: 'en', supportsIsbn: false,
+    note: '精排版英文公版书',
+    url: (q) => 'https://standardebooks.org/ebooks?query=' + encodeURIComponent(q),
+  },
+  {
+    id: 'wikisource', name: '维基文库（Wikisource）', category: 'book', lang: 'any', supportsIsbn: false, titleOnly: true,
+    note: '公版文本（按中英文自动选站，经 ws-export 实时导出 EPUB/MOBI/PDF，偶有超时）',
+    url: (q) => 'https://' + (hasCjk(q) ? 'zh' : 'en') + '.wikisource.org/w/index.php?search=' + encodeURIComponent(q),
+  },
+  {
+    id: 'shuge', name: '书格', category: 'book', lang: 'zh', supportsIsbn: false, titleOnly: true,
+    note: '中文公版古籍扫描 PDF（经多网盘下载页获取，非站内直链）',
+    url: (q) => 'https://www.shuge.org/?s=' + encodeURIComponent(q),
+  },
+  {
+    id: 'doab', name: 'DOAB', category: 'academic', lang: 'any', supportsIsbn: true,
+    note: '开放获取同行评审学术图书索引',
+    url: (q) => 'https://directory.doabooks.org/discover?query=' + encodeURIComponent(q),
+  },
+  {
+    id: 'oapen', name: 'OAPEN', category: 'academic', lang: 'any', supportsIsbn: true,
+    note: '开放获取学术图书全文库',
+    url: (q) => 'https://library.oapen.org/discover?query=' + encodeURIComponent(q),
+  },
+  {
+    id: 'arxiv', name: 'arXiv', category: 'paper', lang: 'any', supportsIsbn: false,
+    note: '理工科预印本论文',
+    url: (q) => 'https://arxiv.org/search/?query=' + encodeURIComponent(q) + '&searchtype=all',
+  },
+  {
+    id: 'semanticscholar', name: 'Semantic Scholar', category: 'paper', lang: 'any', supportsIsbn: false,
+    note: '学术论文检索与开放全文链接',
+    url: (q) => 'https://www.semanticscholar.org/search?q=' + encodeURIComponent(q),
+  },
+  {
+    id: 'core', name: 'CORE', category: 'paper', lang: 'any', supportsIsbn: false,
+    note: '开放获取论文聚合检索',
+    url: (q) => 'https://core.ac.uk/search/?q=' + encodeURIComponent(q),
+  },
+];
 
 const BOOK_EXT = new Set(['.epub', '.mobi', '.azw3', '.pdf', '.txt', '.fb2', '.djvu', '.azw']);
 const SEND_METHODS = ['weread-upload', 'kindle-webmail', 'calibre', 'folder', 'hanvon-wifi', 'none'];
@@ -90,6 +157,7 @@ const loadConfig = () => Object.assign({ reader: '', format: 'epub', send: { met
 const loadState = () => Object.assign({ quotaExhaustedOn: null, books: {} }, readJson(STATE_FILE, {}));
 const today = () => new Date().toISOString().slice(0, 10);
 const digitsOnly = (value) => String(value || '').split('-').join('').split(' ').join('').trim();
+const hasCjk = (value) => /[\u3400-\u9fff]/.test(String(value || ''));
 
 function parseArgs(argv) {
   const positional = [];
@@ -210,16 +278,66 @@ function buildQueries(input) {
   return queries;
 }
 
-function buildLinks(input, zlibDomain, annaDomain) {
+export function buildOpenLinks(input, options) {
+  const opts = options || {};
+  const kind = opts.kind || 'book';
+  const allLangs = Boolean(opts.allLangs);
+  const isbn = digitsOnly(input.isbn);
+  const title = String(input.title || '').trim();
+  const withAuthor = [input.title, input.author].filter(Boolean).join(' ').trim();
+  const doi = String(input.doi || '').trim();
+  const textForLang = withAuthor || title;
+  const isCjk = textForLang ? hasCjk(textForLang) : null;
+  const results = [];
+  for (const src of OPEN_SOURCES) {
+    if (kind !== 'all' && src.category !== kind) continue;
+    if (!allLangs && isCjk !== null && src.lang !== 'any') {
+      if ((isCjk && src.lang !== 'zh') || (!isCjk && src.lang !== 'en')) continue;
+    }
+    const items = [];
+    if (src.supportsIsbn && isbn) {
+      items.push({ kind: 'isbn', q: isbn, url: src.url(isbn) });
+    }
+    const textQuery = src.titleOnly ? (title || withAuthor) : withAuthor;
+    if (textQuery) {
+      items.push({ kind: src.titleOnly && title ? 'title' : 'title+author', q: textQuery, url: src.url(textQuery) });
+    }
+    if (items.length > 0) {
+      results.push({ id: src.id, name: src.name, category: src.category, note: src.note, items });
+    }
+  }
+  if (kind === 'paper' || kind === 'all') {
+    results.push({
+      id: 'unpaywall',
+      name: 'Unpaywall',
+      category: 'paper',
+      note: '按 DOI 查合法开放获取全文（无关键词搜索页，需在页面粘贴 DOI 或装浏览器插件）'
+        + (doi ? '；当前 DOI：' + doi : ''),
+      doi: doi || null,
+      items: [{
+        kind: 'doi-tool',
+        q: doi || '',
+        url: 'https://unpaywall.org/products/simple-query-tool',
+      }],
+    });
+  }
+  return results;
+}
+
+function buildLinks(input, zlibDomain, annaDomain, options) {
+  const opts = options || {};
   const queries = buildQueries(input);
   return {
     queries,
     zlib: queries.map((x) => ({ kind: x.kind, q: x.q, url: zlibDomain + '/s/' + encodeURIComponent(x.q) })),
-    // check=1 取自官方扩展实际生成的 Anna's Archive 链接
-    anna: queries.map((x) => ({
-      kind: x.kind, q: x.q,
-      url: 'https://' + annaDomain + '/search?q=' + encodeURIComponent(x.q) + '&check=1',
-    })),
+    // Anna's Archive 已于 2026-12-16 停服，默认不输出；仅在 --include-anna 时保留旧格式链接
+    anna: opts.includeAnna && annaDomain
+      ? queries.map((x) => ({
+        kind: x.kind, q: x.q,
+        url: 'https://' + annaDomain + '/search?q=' + encodeURIComponent(x.q) + '&check=1',
+      }))
+      : [],
+    open: buildOpenLinks(input, opts),
   };
 }
 
@@ -231,87 +349,180 @@ async function probeZlib(domain) {
   } catch (err) { return { domain, alive: false, error: err.name || String(err) }; }
 }
 
-async function probeAnna(domain) {
-  try {
-    const res = await fetch('https://' + domain + '/', { method: 'HEAD', signal: AbortSignal.timeout(8000) });
+export function classifyAnnaResponse(status, text) {
+  if (status === 403) {
+    return { alive: false, shutdown: false, status, note: '站点拦截脚本访问（无法确认是否仍为停服页）' };
+  }
+  if (status === 451) {
+    return { alive: false, shutdown: false, status, note: '页面因法律原因不可访问' };
+  }
+  if (status >= 400) {
+    return { alive: false, shutdown: false, status };
+  }
+  const lower = String(text || '').toLowerCase();
+  if (ANNA_SHUTDOWN_MARKERS.some((marker) => lower.includes(marker))) {
     return {
-      domain, alive: res.status < 500, status: res.status,
-      note: res.status === 403 ? '站点在线，但拦截脚本访问' : undefined,
+      alive: false,
+      shutdown: true,
+      status,
+      note: '返回关停公告页（2026-12-16 起停服）；勿信未经 PGP 签名的「复活」声明',
     };
-  } catch (err) { return { domain, alive: false, error: err.name || String(err) }; }
+  }
+  return {
+    alive: status >= 200 && status < 300,
+    shutdown: false,
+    status,
+    note: '未检测到停服公告文本；域名可能已变更或被接管，请先按 references/annas-archive-verification.md 用 PGP 公钥核验',
+  };
 }
 
-async function pickDomains(config, useProbe) {
+export async function probeAnna(domain) {
+  try {
+    const res = await fetch('https://' + domain + '/', { method: 'GET', signal: AbortSignal.timeout(8000) });
+    const text = (await res.text()).slice(0, 8192);
+    return Object.assign({ domain }, classifyAnnaResponse(res.status, text));
+  } catch (err) {
+    return { domain, alive: false, shutdown: false, error: err.name || String(err) };
+  }
+}
+
+async function pickDomains(config, useProbe, includeAnna) {
+  const annaEnabled = Boolean(includeAnna);
   const picked = {
     zlib: config.zlibDomain || ZLIB_DOMAINS[0],
-    anna: config.annaDomain || ANNA_DOMAINS[0],
+    anna: annaEnabled ? (config.annaDomain || ANNA_DOMAINS[0]) : null,
+    annaEnabled,
+    annaShutdown: annaEnabled ? null : true,
     probed: false, zlibAlive: null, annaAlive: null,
   };
   if (!useProbe) return picked;
   const zlibList = await Promise.all(ZLIB_DOMAINS.map(probeZlib));
-  const annaList = await Promise.all(ANNA_DOMAINS.map(probeAnna));
   picked.probed = true;
   picked.zlibProbes = zlibList;
-  picked.annaProbes = annaList;
   const zlibHit = zlibList.find((x) => x.alive);
-  const annaHit = annaList.find((x) => x.alive);
   picked.zlibAlive = Boolean(zlibHit);
-  picked.annaAlive = Boolean(annaHit);
   if (!config.zlibDomain && zlibHit) picked.zlib = zlibHit.domain;
-  if (!config.annaDomain && annaHit) picked.anna = annaHit.domain;
+  if (annaEnabled) {
+    const annaTargets = config.annaDomain && !ANNA_DOMAINS.includes(config.annaDomain)
+      ? [config.annaDomain, ...ANNA_DOMAINS]
+      : ANNA_DOMAINS;
+    const annaList = await Promise.all(annaTargets.map(probeAnna));
+    picked.annaProbes = annaList;
+    const annaHit = annaList.find((x) => x.alive);
+    picked.annaAlive = Boolean(annaHit);
+    picked.annaShutdown = annaList.length > 0 && annaList.every((x) => x.shutdown);
+    if (!config.annaDomain && annaHit) picked.anna = annaHit.domain;
+  }
   return picked;
 }
 
-function orderSites(isbn, state) {
+export function orderSites(isbn, state, annaEnabled) {
   const quotaOut = state.quotaExhaustedOn === today();
   const entry = isbn ? state.books[isbn] || {} : {};
   const zlibMissing = Boolean(entry['zlib-missing']);
   const reasons = [];
   if (quotaOut) reasons.push('Z-Library 今日额度已标记用完（' + state.quotaExhaustedOn + '）');
   if (zlibMissing) reasons.push('Z-Library 已标记为搜不到这本书');
-  return { first: quotaOut || zlibMissing ? 'anna' : 'zlib', quotaExhaustedToday: quotaOut, zlibMissing, reasons };
+  let first = 'zlib';
+  if (quotaOut || zlibMissing) {
+    if (annaEnabled) {
+      first = 'anna';
+    } else {
+      first = 'open';
+      reasons.push("Anna's Archive 已停服（2026-12-16），改用公版/开放获取源优先；如需临时输出旧链接请加 --include-anna");
+    }
+  }
+  return { first, quotaExhaustedToday: quotaOut, zlibMissing, reasons };
 }
 
 async function assembleLinks(input, options) {
   const opts = options || {};
   const config = opts.config || loadConfig();
   const state = opts.state || loadState();
-  const domains = await pickDomains(config, opts.probe !== false);
+  const includeAnna = Boolean(opts.includeAnna);
+  const kind = opts.kind || 'book';
+  const allLangs = Boolean(opts.allLangs);
+  const domains = await pickDomains(config, opts.probe !== false, includeAnna);
   return {
+    kind,
+    annaStatus: ANNA_STATUS,
     book: {
       title: input.title || '',
       author: input.author || '',
       isbn: input.isbn || '',
+      doi: input.doi || '',
       bookId: input.bookId || null,
     },
     weread: wereadLink(input),
     domains: {
-      zlib: domains.zlib, anna: domains.anna, probed: domains.probed,
+      zlib: domains.zlib, anna: domains.anna,
+      annaEnabled: domains.annaEnabled, annaShutdown: domains.annaShutdown,
+      probed: domains.probed,
       zlibAlive: domains.zlibAlive, annaAlive: domains.annaAlive,
     },
-    links: buildLinks(input, domains.zlib, domains.anna),
-    order: orderSites(input.isbn, state),
+    links: buildLinks(input, domains.zlib, domains.anna, { includeAnna, kind, allLangs }),
+    order: orderSites(input.isbn, state, includeAnna),
   };
 }
 
 function renderLinks(r) {
   console.log((r.book.title || '(未提供书名)')
     + (r.book.author ? ' — ' + r.book.author : '')
-    + (r.book.isbn ? '  ISBN ' + r.book.isbn : ''));
+    + (r.book.isbn ? '  ISBN ' + r.book.isbn : '')
+    + (r.book.doi ? '  DOI ' + r.book.doi : ''));
   if (r.weread) {
     console.log('');
     console.log('[微信读书] ' + r.weread.label);
     console.log('  ' + r.weread.url);
     if (r.weread.note) console.log('  注：' + r.weread.note);
   }
-  const sites = r.order.first === 'zlib'
-    ? [['Z-Library（优先）', r.links.zlib, r.domains.zlib], ["Anna's Archive（兜底）", r.links.anna, r.domains.anna]]
-    : [["Anna's Archive（优先）", r.links.anna, r.domains.anna], ['Z-Library', r.links.zlib, r.domains.zlib]];
   if (r.order.reasons.length) { console.log(''); console.log('顺序调整：' + r.order.reasons.join('；')); }
-  for (const site of sites) {
+
+  const printZlib = (label) => {
+    if (!r.links.zlib.length) return;
     console.log('');
-    console.log('[' + site[0] + '] ' + site[2]);
-    for (const item of site[1]) console.log('  ' + item.kind + ': ' + item.url);
+    console.log('[' + label + '] ' + r.domains.zlib);
+    for (const item of r.links.zlib) console.log('  ' + item.kind + ': ' + item.url);
+  };
+  const printOpen = (label) => {
+    console.log('');
+    console.log('[' + label + ']（' + r.kind + '）');
+    if (!r.links.open.length) {
+      console.log('  （当前仅提供 ISBN 且无匹配源；补充 --title 可获得更多公版/开放获取检索链接）');
+      return;
+    }
+    for (const src of r.links.open) {
+      console.log('  ' + src.name + ' — ' + src.note);
+      for (const item of src.items) console.log('    ' + item.kind + ': ' + item.url);
+    }
+  };
+  const printAnna = () => {
+    console.log('');
+    if (r.domains.annaEnabled && r.links.anna.length) {
+      console.log("[Anna's Archive（已标记停服，仅临时显示）] " + r.domains.anna);
+      console.log('  注：请先按 references/annas-archive-verification.md 用 PGP 公钥核验，勿轻信仿冒站');
+      for (const item of r.links.anna) console.log('  ' + item.kind + ': ' + item.url);
+    } else {
+      console.log("[Anna's Archive] 已停服（2026-12-16），默认跳过；核验重启声明见 references/annas-archive-verification.md（加 --include-anna 可临时输出旧链接）");
+    }
+  };
+
+  if (r.order.first === 'open') {
+    printOpen('公版 / 开放获取源（优先）');
+    printZlib('Z-Library');
+    printAnna();
+  } else if (r.order.first === 'anna') {
+    printAnna();
+    printZlib('Z-Library');
+    printOpen('公版 / 开放获取源');
+  } else {
+    printZlib('Z-Library（优先）');
+    printOpen('公版 / 开放获取源');
+    printAnna();
+  }
+  if (r.kind === 'book') {
+    console.log('');
+    console.log('提示：加 --kind academic / paper / all 可追加 DOAB、OAPEN、arXiv、Semantic Scholar、CORE、Unpaywall。');
   }
   if (r.domains.probed && r.domains.zlibAlive === false) {
     console.log('');
@@ -354,9 +565,16 @@ async function cmdInfo(positional, flags) {
   });
 }
 
+function parseKind(flags) {
+  const kind = str(flags, 'kind') || 'book';
+  if (!KINDS.includes(kind)) throw new UsageError('--kind 只能是: ' + KINDS.join(' / '));
+  return kind;
+}
+
 async function cmdPlan(positional, flags) {
   const keyword = positional[0];
-  if (!keyword) throw new UsageError('用法: plan <关键词> [--pick <序号>] [--scope 10] [--context "用户原话"] [--no-probe] [--json]');
+  if (!keyword) throw new UsageError('用法: plan <关键词> [--pick <序号>] [--scope 10] [--context "用户原话"] [--kind <book|academic|paper|all>] [--all-langs] [--include-anna] [--no-probe] [--json]');
+  const kind = parseKind(flags);
   const scope = flags.scope ? Number(flags.scope) : 10;
   const context = str(flags, 'context') || keyword;
   const candidates = normalizeSearch(await weread('/store/search', { keyword, scope }, context));
@@ -387,7 +605,12 @@ async function cmdPlan(positional, flags) {
     bookId: chosen.bookId,
     readerLink: info.readerLink || chosen.readerLink,
     deepLink: info.deepLink || chosen.deepLink,
-  }, { probe: !flags['no-probe'] });
+  }, {
+    probe: !flags['no-probe'],
+    includeAnna: Boolean(flags['include-anna']),
+    kind,
+    allLangs: Boolean(flags['all-langs']),
+  });
   result.candidates = candidates;
   result.chosenIndex = pick;
   out(result, flags, (d) => {
@@ -400,18 +623,25 @@ async function cmdPlan(positional, flags) {
 }
 
 async function cmdLinks(positional, flags) {
+  const kind = parseKind(flags);
   const input = {
     isbn: str(flags, 'isbn'),
     title: str(flags, 'title') || positional[0] || '',
     author: str(flags, 'author'),
+    doi: str(flags, 'doi'),
     bookId: str(flags, 'book-id') || null,
     readerLink: str(flags, 'reader-link') || null,
     deepLink: str(flags, 'deep-link') || null,
   };
-  if (!input.isbn && !input.title) {
-    throw new UsageError('用法: links --isbn <ISBN> [--title <书名>] [--author <作者>] [--reader-link <url>] [--no-probe] [--json]');
+  if (!input.isbn && !input.title && !input.doi) {
+    throw new UsageError('用法: links --isbn <ISBN> [--title <书名>] [--author <作者>] [--doi <DOI>] [--kind <book|academic|paper|all>] [--all-langs] [--include-anna] [--reader-link <url>] [--no-probe] [--json]');
   }
-  const result = await assembleLinks(input, { probe: !flags['no-probe'] });
+  const result = await assembleLinks(input, {
+    probe: !flags['no-probe'],
+    includeAnna: Boolean(flags['include-anna']),
+    kind,
+    allLangs: Boolean(flags['all-langs']),
+  });
   out(result, flags, renderLinks);
 }
 
@@ -423,7 +653,7 @@ async function cmdProbe(flags) {
     d.zlib.forEach((x) => console.log('  ' + (x.alive ? 'OK  ' : 'FAIL') + ' ' + x.domain
       + ' ' + (x.status != null ? x.status : '') + ' ' + (x.error || '')));
     console.log("Anna's Archive:");
-    d.anna.forEach((x) => console.log('  ' + (x.alive ? 'OK  ' : 'FAIL') + ' ' + x.domain
+    d.anna.forEach((x) => console.log('  ' + (x.alive ? 'OK  ' : (x.shutdown ? 'DOWN' : 'FAIL')) + ' ' + x.domain
       + ' ' + (x.status != null ? x.status : '') + ' ' + (x.error || '') + ' ' + (x.note || '')));
   });
 }
@@ -441,7 +671,7 @@ function cmdConfig(positional, flags) {
     console.log('  send.kindleAddress  kindle-webmail 方式的收件地址');
     console.log('  send.mailProvider   kindle-webmail 方式的邮箱（gmail / outlook / qq / 163）');
     console.log('  send.hanvonUrl      hanvon-wifi 方式的传书页地址（例如 http://192.168.2.95:9310）');
-    console.log('  zlibDomain / annaDomain  手动指定域名（可选）');
+    console.log("  zlibDomain / annaDomain  手动指定域名（可选；Anna's Archive 默认停用，需先 PGP 验真并配合 --include-anna）");
     console.log('数据区：' + DATA_DIR);
     return;
   }
@@ -475,7 +705,7 @@ function cmdState(positional, flags) {
   if (action === 'quota-exhausted') {
     state.quotaExhaustedOn = str(flags, 'date') || today();
     writeJson(STATE_FILE, state);
-    console.log('已标记 Z-Library 额度用完（' + state.quotaExhaustedOn + '），当天后续请求优先 Anna\'s Archive。');
+    console.log("已标记 Z-Library 额度用完（" + state.quotaExhaustedOn + "），当天后续请求优先公版/开放获取源（Anna's Archive 已停服；加 --include-anna 可临时显示旧链接）。");
     return;
   }
   if (action === 'quota-reset') {
@@ -765,8 +995,8 @@ const HELP = [
   '',
   '  search <关键词> [--scope 10] [--context "用户原话"] [--json]',
   '  info <bookId> [--json]',
-  '  plan <关键词> [--pick <序号>] [--scope 10] [--no-probe] [--json]',
-  '  links --isbn <ISBN> [--title <书名>] [--author <作者>] [--reader-link <url>] [--no-probe] [--json]',
+  '  plan <关键词> [--pick <序号>] [--scope 10] [--kind <book|academic|paper|all>] [--all-langs] [--include-anna] [--no-probe] [--json]',
+  '  links --isbn <ISBN> [--title <书名>] [--author <作者>] [--doi <DOI>] [--kind <book|academic|paper|all>] [--all-langs] [--include-anna] [--reader-link <url>] [--no-probe] [--json]',
   '  probe [--json]',
   '  config show | init | path | set <key> <value>',
   '  state show | quota-exhausted [--date YYYY-MM-DD] | quota-reset | mark --isbn <ISBN> --status <zlib-missing|downloaded|sent> | clear --isbn <ISBN> [--status <status>]',
@@ -790,7 +1020,15 @@ async function main() {
   await handler(parsed.positional, parsed.flags);
 }
 
-main().catch((err) => {
-  console.error(err instanceof UsageError ? err.message : '失败：' + err.message);
-  process.exitCode = err instanceof UsageError ? 2 : 1;
-});
+function sameFile(a, b) {
+  try { return realpathSync(a).toLowerCase() === realpathSync(b).toLowerCase(); } catch {
+    return resolve(a).toLowerCase() === resolve(b).toLowerCase();
+  }
+}
+
+if (process.argv[1] && sameFile(fileURLToPath(import.meta.url), process.argv[1])) {
+  main().catch((err) => {
+    console.error(err instanceof UsageError ? err.message : '失败：' + err.message);
+    process.exitCode = err instanceof UsageError ? 2 : 1;
+  });
+}

@@ -1,11 +1,11 @@
 ---
 name: book-finder
-description: 找书并给出阅读与下载入口。先用微信读书官方接口搜书、取 ISBN 和网页版阅读链接，再按 Z-Library 优先、Anna's Archive 兜底生成搜索链接，用户下载后打开配置好的发送到阅读器方式。用户想找书、要电子书下载链接、要把下载好的书发到阅读器时使用。
+description: 找书并给出阅读与下载入口。先用微信读书官方接口搜书、取 ISBN 和网页版阅读链接，再按 Z-Library 优先、合规公版/开放获取源兜底（Anna's Archive 已停服并默认停用）生成搜索链接，用户下载后打开配置好的发送到阅读器方式。用户想找书、查公版书或开放获取论文、要把下载好的书发到阅读器时使用。
 ---
 
 # book-finder
 
-从「想看某本书」到「书进了阅读器」的一条龙：微信读书找书拿 ISBN 和网页版阅读链接，Z-Library / Anna's Archive 给搜索链接，下载后按用户配置打开发送方式。
+从「想看某本书」到「书进了阅读器」的一条龙：微信读书找书拿 ISBN 和网页版阅读链接，Z-Library 与合规公版/开放获取书源给搜索链接（Anna's Archive 已于 2026-12-16 停服并默认停用），下载后按用户配置打开发送方式。
 
 只给链接，不代下载、不代分发电子书。
 
@@ -58,7 +58,7 @@ send.method 可选值：
 
     node scripts/book-finder.mjs plan 三体 --pick 2
 
-这一条命令会连着做完：搜书 → 取书籍详情（含 ISBN）→ 生成微信读书链接 → 生成 Z-Library 与 Anna's Archive 搜索链接 → 按优先级排序。
+这一条命令会连着做完：搜书 → 取书籍详情（含 ISBN）→ 生成微信读书链接 → 生成 Z-Library 与公版/开放获取书源搜索链接 → 按优先级排序（默认跳过已停服的 Anna's Archive）。
 
 不想分两轮时，直接把候选连同链接一起给用户看，让用户点链接即可。
 
@@ -73,22 +73,38 @@ scope 怎么选：明确找书用 10（电子书），泛泛搜一下用 0，网
 ## 链接规则
 
 1. **微信读书链接用接口返回的字段**。有 readerLink 就给「打开阅读」，没有但有 deepLink 就给「查看详情」，两个都没有才退到站内搜索页。不要自己拼 weread:// 或详情页 URL。
-2. **Z-Library 优先，Anna's Archive 兜底**。默认顺序是 Z-Library 在前。
-3. **两种关键词都给**。一条 ISBN 搜索，一条「书名 + 作者」搜索。同一本书的平装、精装、不同译本 ISBN 不同，只给 ISBN 会漏版本；老书和外文书还可能没有 ISBN。ISBN 优先取微信读书接口，没有 key 时按「没有微信读书 key 时」一节从备用平台取。
-4. **搜不到或额度用完就换 Anna's Archive**。这两种情况都要落状态，脚本会自动把 Anna's Archive 提到前面：
+2. **Z-Library 优先，公版/开放获取源兜底**。默认顺序是 Z-Library 在前；Anna's Archive 已于 2026-12-16 停服，脚本默认跳过（仅在需要临时查看旧域名链接时加 `--include-anna`，使用前先按 `references/annas-archive-verification.md` 核验 PGP 签名）。
+3. **两种关键词都给**。一条 ISBN 搜索，一条「书名 + 作者」搜索（不支持 ISBN 或仅按书名检索的开放源见下表）。同一本书的平装、精装、不同译本 ISBN 不同，只给 ISBN 会漏版本；老书和外文书还可能没有 ISBN。ISBN 优先取微信读书接口，没有 key 时按「没有微信读书 key 时」一节从备用平台取。
+4. **搜不到或额度用完就改用公版/开放获取源优先**。这两种情况都要落状态，脚本会自动把公版/开放获取源提到前面：
 
        node scripts/book-finder.mjs state mark --isbn <ISBN> --status zlib-missing
        node scripts/book-finder.mjs state quota-exhausted
 
    额度标记带日期，第二天自动失效；用户说额度恢复了就 state quota-reset。Z-Library 其实有这本书时用 state clear --isbn <ISBN> --status zlib-missing 撤销标记。
-5. **额度无法自动读取**。查 Z-Library 剩余次数要登录态，不要让 skill 保存它的 cookie。做法是：默认两个站的链接都给，用户反馈「今天下完了」再落标记。
-6. **域名会变**。脚本内置一份域名列表并会探活（--no-probe 可跳过）。探活失败也照样给链接，只是提示一句「本机探活失败」。脚本会自动带上 Windows 系统代理，细节见「探活与系统代理」。
-7. **给用户的书籍信息里，每本都给齐三个入口**。微信读书（阅读或详情链接）、Z-Library、Anna's Archive 三个链接都要列出来，不要只给其中一个或两个。接口没给 ISBN 的书，Z-Library 和 Anna's Archive 用「书名 + 作者」那条，并在表里注明；已下架的书照样给微信读书链接，并标明已下架。
-8. **列表怎么排**。每本按这个顺序写：书名（作者 / 译者，出版社 · 出版时间）、微信读书评分和评分人数、一句推荐理由、三个入口链接。列表里不写 ISBN 数字——ISBN 只用来生成 Z-Library 和 Anna's Archive 的搜索链接。评分人数只有十几个的注明「参考价值低」；接口没给 ISBN 的书，在下载站链接上标「书名+作者」。
-9. **最终产物优先做成网页**。推荐书单要输出一个自包含的 HTML 页面（CSS 内联、不依赖本地资源），按 Long-read / Report 模式设计：暖米色底、衬线标题、只用一个强调色、卡片留白克制；中文正文 14–15px、行高 1.5–1.65，不用 emoji 当图标。内容必须齐：书名、作者 / 译者、出版社 · 出版时间、评分和评分人数、一句推荐理由、三个入口链接；不写 ISBN 数字；评分用横向条形对比；已下架的、评分人数太少的都要标出来。交付前在桌面和手机尺寸各看一眼，确认没有溢出和重叠。用 `<deliver-assets>` 交付 HTML 文件。
+5. **额度无法自动读取**。查 Z-Library 剩余次数要登录态，不要让 skill 保存它的 cookie。做法是：默认把 Z-Library 和公版/开放获取源链接都给齐，用户反馈「今天下完了」再落标记。
+6. **域名会变与探活边界**。脚本内置 Z-Library 域名列表并会探活（`--no-probe` 可跳过）。`probe` 检查 Anna's Archive 时改用 `GET` 校验响应正文，会把 HTTP 200 停服公告页标记为 `DOWN` 而非 `OK`。公版/开放获取源均为稳定官方域名，不自动探活（部分站点对脚本 UA 返回 403/202/429，浏览器可直接访问）。探活失败也照样给链接，只是提示一句「本机探活失败」。脚本会自动带上 Windows 系统代理，细节见「探活与系统代理」。
+7. **给用户的书籍信息里，给齐微信读书、Z-Library 与公版/开放获取入口**。不要默认输出已停服的 Anna's Archive 链接；接口没给 ISBN 的书，用「书名 + 作者」那条并在表里注明；已下架的书照样给微信读书链接，并标明已下架。
+8. **列表怎么排**。每本按这个顺序写：书名（作者 / 译者，出版社 · 出版时间）、微信读书评分和评分人数、一句推荐理由、入口链接（微信读书、Z-Library 及匹配的公版/开放获取源）。列表里不写 ISBN 数字——ISBN 只用来生成搜索链接。评分人数只有十几个的注明「参考价值低」；接口没给 ISBN 的书，在下载站链接上标「书名+作者」。
+9. **最终产物优先做成网页**。推荐书单要输出一个自包含的 HTML 页面（CSS 内联、不依赖本地资源），按 Long-read / Report 模式设计：暖米色底、衬线标题、只用一个强调色、卡片留白克制；中文正文 14–15px、行高 1.5–1.65，不用 emoji 当图标。内容必须齐：书名、作者 / 译者、出版社 · 出版时间、评分和评分人数、一句推荐理由、微信读书 / Z-Library / 公版与开放获取入口链接；不写 ISBN 数字；评分用横向条形对比；已下架的、评分人数太少的都要标出来。交付前在桌面和手机尺寸各看一眼，确认没有溢出和重叠。用 `<deliver-assets>` 交付 HTML 文件。
 10. **做不了网页就退回无序列表**。环境不允许写文件、不能打开浏览器验证，或用户明确要纯文本时，用无序列表 Markdown，每本一条，字段和网页版一致：
 
-    - **书名** — 作者 / 译者，出版社 · 年份｜评分 X（人数）｜一句推荐理由｜[微信读书](…) · [Z-Library](…) · [Anna's Archive](…)
+    - **书名** — 作者 / 译者，出版社 · 年份｜评分 X（人数）｜一句推荐理由｜[微信读书](…) · [Z-Library](…) · [Internet Archive](…) / [其他开放源](…)
+
+## 合规 / 公版 / 开放获取书源
+
+`plan` 与 `links` 支持通过 `--kind` 切换检索范围（默认 `book`）：
+
+| `--kind` | 包含来源 | 检索说明 |
+| --- | --- | --- |
+| `book`（默认） | Internet Archive、Project Gutenberg、Standard Ebooks、维基文库（`zh`/`en`）、书格（`www.shuge.org`） | Internet Archive 支持 ISBN + 书名作者并已过滤为开放文本（排除受限借阅/DRM 加密书，免登录下 PDF/EPUB，部分仅扫描 PDF）；维基文库按中英文自动选站，经 `ws-export` 实时导出 EPUB/MOBI/PDF（偶有超时），与书格一样仅用书名（`titleOnly`）；书格经多网盘下载页下中文古籍扫描 PDF，非站内直链 |
+| `academic` | DOAB、OAPEN | 开放获取同行评审学术图书，支持 ISBN + 书名作者 |
+| `paper` | arXiv、Semantic Scholar、CORE、Unpaywall | 前三者按关键词检索；Unpaywall 仅支持 DOI 查询（无关键词搜索页），提供 `https://unpaywall.org/products/simple-query-tool`，传入 `--doi <DOI>` 会在提示中记录 DOI |
+| `all` | 以上全部 | 同时返回图书、学术图书与论文入口 |
+
+- **语言自动筛选**：查询含中文时默认显示 `any` + 中文源（如书格），不含中文时默认显示 `any` + 英文源（如 Project Gutenberg、Standard Ebooks）；加 `--all-langs` 显示全部语言源。
+- **不自动探活**：DOAB / OAPEN / CORE / Semantic Scholar / 书格等站对脚本请求可能返回 403、202 或 429，因此只生成官方检索链接，交由浏览器打开。
+- **Open Library 不作下载源**：大多数在版书仅显示描述信息（"Not in Library"）或需 DRM 借阅（1 小时在线 / 14 天 `.acsm` 或 LCP 加密），可直下的公版书与 Internet Archive 重复，因此仅保留在下方「ISBN 备用平台」用于书目元数据查询。
+- **国内书目与借阅**：`book.cppinfo.cn` 与各地公共图书馆 OPAC / 电子书借阅（如 Libby / OverDrive）仍在下方「ISBN 备用平台」保留。
 
 ## 探活与系统代理
 
@@ -107,7 +123,7 @@ scope 怎么选：明确找书用 10（电子书），泛泛搜一下用 0，网
 给用户链接时的说法：
 
 - 探活通过：正常给链接。
-- 探活失败但用户说自己能打开：以用户为准，不要因为本机探活失败就把 Z-Library 降级、省略链接，或改成只给 Anna's Archive。
+- 探活失败但用户说自己能打开：以用户为准，不要因为本机探活失败就把 Z-Library 降级、省略链接，或改成只给公版/开放获取源。
 - 探活失败且用户没试过：照样给链接，只提示一句「本机探活失败，可能需要代理」。
 
 ## 让用户设置 WEREAD_API_KEY
@@ -181,8 +197,8 @@ scope 怎么选：明确找书用 10（电子书），泛泛搜一下用 0，网
 
     search <关键词> [--scope 10] [--context "用户原话"] [--json]
     info <bookId> [--json]
-    plan <关键词> [--pick <序号>] [--scope 10] [--no-probe] [--json]
-    links --isbn <ISBN> [--title <书名>] [--author <作者>] [--reader-link <url>] [--no-probe] [--json]
+    plan <关键词> [--pick <序号>] [--scope 10] [--kind <book|academic|paper|all>] [--all-langs] [--include-anna] [--no-probe] [--json]
+    links --isbn <ISBN> [--title <书名>] [--author <作者>] [--doi <DOI>] [--kind <book|academic|paper|all>] [--all-langs] [--include-anna] [--reader-link <url>] [--no-probe] [--json]
     probe [--json]
     config show | init | path | set <key> <value>
     state show | quota-exhausted [--date YYYY-MM-DD] | quota-reset | mark --isbn <ISBN> --status <zlib-missing|downloaded|sent> | clear --isbn <ISBN> [--status <status>]
@@ -194,5 +210,6 @@ scope 怎么选：明确找书用 10（电子书），泛泛搜一下用 0，网
 - 微信读书接口是官方 Agent 网关，版本号写死在脚本里（默认 1.0.6，可用 WEREAD_SKILL_VERSION 覆盖）。回包里出现 upgrade_info 时先完成当前请求，再提示用户可以升级官方 skill。
 - 微信读书书城没收录的书搜不到；搜到了也可能没有 ISBN。
 - Z-Library 和 Anna's Archive 的域名、下载额度都可能变，脚本里的静态列表来自社区项目，随时可能过期。
+- **Anna's Archive 关停提示（2026-12-16）**：`annas-archive.gl` / `.pk` / `.gd` 目前均展示官方关停公告（2026-12-19 实测均返回 HTTP 200 停服页）。脚本已默认跳过生成 Anna's Archive 链接（仅 `--include-anna` 临时开启），`probe` 也会检测停服正文并标记为 `DOWN` 而非 `OK`。官方 PGP 公钥与防钓鱼核验步骤已存放在 `references/annas-archive-official.asc` 与 `references/annas-archive-verification.md`；凡声称「官方复活」的新站点，未经该公钥完整指纹验证签名一律不要轻信。
 - 豆瓣读书没有公开 API，详情页要 cookie 且有风控，本 skill 不直接抓豆瓣。需要豆瓣评分或豆列时，用外部工具（例如 AaronZ345/douban-cli 支持书名/ISBN 搜索和豆列读取）作为补充信息源。
 - Z-Library 与 Anna's Archive 涉及版权。skill 只提供搜索链接，下载与使用由用户自行判断并遵守当地法律。
